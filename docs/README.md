@@ -60,7 +60,7 @@ Distinct agents in one crew can have distinct identities. Omit both DID fields o
 
 | Component | Requirement |
 | --- | --- |
-| Python | `>=3.10` |
+| Python | `>=3.11` |
 | CrewAI | `>=1.14.1` |
 | OpenBox Core | reachable over HTTPS (HTTP allowed for localhost) |
 
