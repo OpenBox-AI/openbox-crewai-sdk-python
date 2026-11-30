@@ -12,7 +12,7 @@ Use it when you need to:
 
 ## Requirements
 
-- Python `>=3.10,<3.14`
+- Python `>=3.11,<3.14`
 - `crewai >=1.14.1`
 - an OpenBox account with each agent provisioned in the OpenBox Platform
 

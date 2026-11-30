@@ -5,7 +5,7 @@ description = "OpenBox SDK - Governance and observability for CrewAI agent workf
 authors = [
     { name = "OpenBox Team", email = "tony@openbox.ai" },
 ]
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 readme = "README.md"
 license = "MIT"
 keywords = ["crewai", "agent", "flow", "crew", "governance", "observability", "opentelemetry", "hitl", "human-in-the-loop"]
@@ -14,7 +14,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -24,6 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "crewai>=1.14.1",
+    "pillow>=13.0.0",
     "httpx>=0.28.0,<1",
     # OpenTelemetry core (lower bound matches crewai's otel pin)
     "opentelemetry-api>=1.34.0",
@@ -84,11 +84,11 @@ log_cli = true
 log_cli_level = "INFO"
 
 [tool.pyright]
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 typeCheckingMode = "basic"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
