@@ -11,7 +11,7 @@ from openbox import GovernedCrew, OpenBoxConfigError, create_openbox_flow
 from openbox._context import flow_execution_id_var, multi_agent_session_id_var
 from openbox.errors import GOVERNANCE_ERRORS
 
-from .conftest import CREW_NAME, make_agent, make_task
+from .conftest import ALLOW, CREW_NAME, make_agent, make_task
 
 
 def _crew(*agents, tasks=None) -> Crew:
@@ -64,7 +64,7 @@ def test_halted_agent_session_is_not_closed_again(core, make_engine, task_body) 
     task_body(lambda a, t: "ok")
     researcher = make_agent()
     engine = make_engine()
-    core.queue = [{}, {}, {"verdict": "halt"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "halt"}]
     with pytest.raises(Exception, match="halted"):
         engine.govern(_crew(researcher)).kickoff()
     assert core.events("WorkflowCompleted") == [] and core.events("WorkflowFailed") == []

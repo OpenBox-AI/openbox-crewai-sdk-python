@@ -13,7 +13,7 @@ from openbox import (
 )
 from openbox._context import multi_agent_session_id_var
 
-from .conftest import CREW_NAME, RESEARCHER_KEY, bind, make_agent, make_task
+from .conftest import ALLOW, CREW_NAME, RESEARCHER_KEY, bind, make_agent, make_task
 
 
 @pytest.fixture
@@ -89,7 +89,7 @@ def test_session_events_are_sequenced(core, make_engine, researcher) -> None:
 
 def test_blocked_task_closes_its_activity(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
-    core.queue = [{}, {}, {"verdict": "block", "reason": "not allowed"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "block", "reason": "not allowed"}]
     with pytest.raises(GovernanceBlockedError):
         researcher.execute_task(make_task(researcher))
 
@@ -107,7 +107,7 @@ def test_blocked_prompt_stops_before_any_task(core, make_engine, task_body) -> N
     task_body(lambda agent, task: ran.append("ran") or "x")
     agent = make_agent()
     bind(make_engine(), agent)
-    core.queue = [{}, {"verdict": "block", "reason": "prompt rejected"}]
+    core.queue = [ALLOW, {"verdict": "block", "reason": "prompt rejected"}]
 
     with pytest.raises(GovernanceBlockedError, match="prompt rejected"):
         agent.execute_task(make_task(agent))
@@ -142,7 +142,7 @@ def test_block_before_task_prevents_execution(core, make_engine, task_body) -> N
     task_body(lambda agent, task: ran.append("ran") or "x")
     agent = make_agent()
     bind(make_engine(), agent)
-    core.queue = [{}, {}, {"verdict": "block", "reason": "not allowed"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "block", "reason": "not allowed"}]
 
     with pytest.raises(GovernanceBlockedError, match="not allowed"):
         agent.execute_task(make_task(agent))
@@ -152,7 +152,7 @@ def test_block_before_task_prevents_execution(core, make_engine, task_body) -> N
 
 def test_halt_refuses_later_tasks(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
-    core.queue = [{}, {}, {"verdict": "halt", "reason": "kill switch"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "halt", "reason": "kill switch"}]
 
     with pytest.raises(GovernanceHaltError, match="kill switch"):
         researcher.execute_task(make_task(researcher))
@@ -163,8 +163,8 @@ def test_halt_refuses_later_tasks(core, make_engine, researcher) -> None:
 def test_failed_guardrails_raise(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
     core.queue = [
-        {},
-        {},
+        ALLOW,
+        ALLOW,
         {
             "verdict": "allow",
             "guardrails_result": {
@@ -181,8 +181,8 @@ def test_failed_guardrails_raise(core, make_engine, researcher) -> None:
 def test_input_and_output_redaction(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
     core.queue = [
-        {},
-        {},
+        ALLOW,
+        ALLOW,
         {
             "verdict": "allow",
             "guardrails_result": {
@@ -208,8 +208,8 @@ def test_input_and_output_redaction(core, make_engine, researcher) -> None:
 def test_require_approval_polls_until_approved(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
     core.queue = [
-        {},
-        {},
+        ALLOW,
+        ALLOW,
         {"verdict": "require_approval", "reason": "needs review", "governance_event_id": "a-1"},
         {"action": "require_approval", "id": "a-1"},
         {"action": "allow", "id": "a-1"},
@@ -229,8 +229,8 @@ def test_decision_for_another_approval_is_rejected(core, make_engine, researcher
     """Core answering with an older approval must never approve this one."""
     bind(make_engine(), researcher)
     core.queue = [
-        {},
-        {},
+        ALLOW,
+        ALLOW,
         {"verdict": "require_approval", "governance_event_id": "start-approval"},
         {"action": "allow", "id": "start-approval"},
         {"verdict": "require_approval", "governance_event_id": "output-approval"},
@@ -244,35 +244,40 @@ def test_decision_for_another_approval_is_rejected(core, make_engine, researcher
 
 def test_expired_approval_raises_legacy_alias(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
-    core.queue = [{}, {}, {"verdict": "require_approval"}, {"expired": True}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}, {"expired": True}]
     with pytest.raises(GovernanceApprovalExpiredError):
         researcher.execute_task(make_task(researcher))
 
 
 def test_rejected_approval_blocks(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
-    core.queue = [{}, {}, {"verdict": "require_approval"}, {"action": "block", "reason": "no"}]
+    core.queue = [
+        ALLOW,
+        ALLOW,
+        {"verdict": "require_approval"},
+        {"action": "block", "reason": "no"},
+    ]
     with pytest.raises(GovernanceBlockedError, match="Approval rejected"):
         researcher.execute_task(make_task(researcher))
 
 
 def test_hitl_excluded_crew_follows_on_fallback(core, make_engine, researcher) -> None:
     bind(make_engine(exclude_crews_hitl={CREW_NAME}), researcher)
-    core.queue = [{}, {}, {"verdict": "require_approval"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}]
     assert researcher.execute_task(make_task(researcher)).startswith("done")
     assert core.approval_requests == []
 
 
 def test_hitl_disabled_with_fail_closed_fallback_blocks(core, make_engine, researcher) -> None:
     bind(make_engine(hitl_enabled=False, on_fallback="fail_closed"), researcher)
-    core.queue = [{}, {}, {"verdict": "require_approval"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}]
     with pytest.raises(GovernanceBlockedError, match="HITL is disabled"):
         researcher.execute_task(make_task(researcher))
 
 
 def test_core_fallback_rejected_by_on_fallback(core, make_engine, researcher) -> None:
     bind(make_engine(on_fallback="fail_closed"), researcher)
-    core.queue = [{}, {}, {"verdict": "allow", "fallback_used": True, "reason": "degraded"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "allow", "fallback_used": True, "reason": "degraded"}]
     with pytest.raises(GovernanceBlockedError, match="fallback rejected"):
         researcher.execute_task(make_task(researcher))
 
@@ -359,7 +364,7 @@ def test_handoff_signed_by_receiver_for_did_agents(
 
 async def test_async_task_lifecycle(core, make_engine, researcher) -> None:
     bind(make_engine(), researcher)
-    core.queue = [{}, {}, {"verdict": "require_approval"}, {"action": "allow"}]
+    core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}, {"action": "allow"}]
     output = await researcher.aexecute_task(make_task(researcher))
     assert output.startswith("done")
     assert [p["event_type"] for p in core.lifecycle_payloads][:4] == [

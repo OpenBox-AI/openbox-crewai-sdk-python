@@ -8,7 +8,7 @@ from openbox_core.conformance.fake_core import assert_hook_wire_shape
 
 from openbox import GovernanceBlockedError, GovernanceHaltError, governed
 
-from .conftest import RESEARCHER_KEY, WRITER_KEY, bind, make_agent, make_task
+from .conftest import ALLOW, RESEARCHER_KEY, WRITER_KEY, bind, make_agent, make_task
 
 
 def _is_hook(payload: dict) -> bool:
@@ -64,7 +64,7 @@ def test_stop_verdict_prevents_request(
     agent = make_agent()
     task_body(lambda a, t: requests.get(server.url, timeout=5).text)
     bind(make_engine(), agent)
-    core.queue = [{}, {}, {}, {"verdict": verdict, "reason": "egress denied"}]
+    core.queue = [ALLOW, ALLOW, ALLOW, {"verdict": verdict, "reason": "egress denied"}]
 
     with pytest.raises(error, match="egress denied"):
         agent.execute_task(make_task(agent))
@@ -87,7 +87,7 @@ def test_swallowed_block_still_surfaces_at_task_boundary(
     agent = make_agent()
     task_body(body)
     bind(make_engine(), agent)
-    core.queue = [{}, {}, {}, {"verdict": "block", "reason": "egress denied"}]
+    core.queue = [ALLOW, ALLOW, ALLOW, {"verdict": "block", "reason": "egress denied"}]
 
     with pytest.raises(GovernanceBlockedError, match="egress denied"):
         agent.execute_task(make_task(agent))
@@ -98,12 +98,13 @@ def test_swallowed_block_still_surfaces_at_task_boundary(
 
 
 def test_fail_closed_stops_operation_when_core_unreachable(
-    core, make_engine, task_body, server
+    core, make_engine, task_body, server, fast_retries
 ) -> None:
     agent = make_agent()
     task_body(lambda a, t: requests.get(server.url, timeout=5).text)
     bind(make_engine(governance_policy="fail_closed"), agent)
-    core.status_overrides = [200, 200, 200, 503]
+    # Every attempt of the hook's evaluation fails (outages are retried).
+    core.status_overrides = [200, 200, 200, 503, 503, 503]
 
     with pytest.raises(GovernanceHaltError, match="failed closed"):
         agent.execute_task(make_task(agent))
@@ -111,12 +112,13 @@ def test_fail_closed_stops_operation_when_core_unreachable(
 
 
 def test_fail_open_lets_operation_run_when_core_unreachable(
-    core, make_engine, task_body, server
+    core, make_engine, task_body, server, fast_retries
 ) -> None:
     agent = make_agent()
     task_body(lambda a, t: requests.get(server.url, timeout=5).text)
     bind(make_engine(governance_policy="fail_open"), agent)
-    core.status_overrides = [200, 200, 200, 503, 503]
+    # The started and completed hook evaluations fail on every attempt.
+    core.status_overrides = [200, 200, 200] + [503] * 6
 
     agent.execute_task(make_task(agent))
     assert server.hits == 1
@@ -126,7 +128,7 @@ def test_operation_approval_is_polled_for_the_task(core, make_engine, task_body,
     agent = make_agent()
     task_body(lambda a, t: requests.get(server.url, timeout=5).text)
     bind(make_engine(), agent)
-    core.queue = [{}, {}, {}, {"verdict": "require_approval"}, {"action": "allow"}]
+    core.queue = [ALLOW, ALLOW, ALLOW, {"verdict": "require_approval"}, {"action": "allow"}]
 
     agent.execute_task(make_task(agent))
     assert server.hits == 1
@@ -156,7 +158,7 @@ def test_completed_stop_blocks_later_llm_calls(core, make_engine, task_body, ser
     agent = make_agent()
     task_body(body)
     bind(make_engine(), agent)
-    core.queue = [{}, {}, {}, {}, {"verdict": "halt", "reason": "post-check"}]
+    core.queue = [ALLOW, ALLOW, ALLOW, ALLOW, {"verdict": "halt", "reason": "post-check"}]
 
     with pytest.raises(GovernanceHaltError, match="post-check"):
         agent.execute_task(make_task(agent))

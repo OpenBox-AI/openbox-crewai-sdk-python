@@ -21,6 +21,8 @@ API_URL = "https://core.test"
 CREW_NAME = "test_crew"
 RESEARCHER_KEY = "obx_test_researcher"
 WRITER_KEY = "obx_test_writer"
+# Core always names the verdict; an empty 2xx body is malformed and blocks.
+ALLOW: dict[str, Any] = {"verdict": "allow"}
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -68,7 +70,8 @@ class RecordingCore(FakeCore):
         self.requests.append(request)
         if self.status_overrides and request.url.path.endswith("/governance/evaluate"):
             self.payloads.append(json.loads(request.content))
-            return httpx.Response(self.status_overrides.pop(0), json={})
+            status = self.status_overrides.pop(0)
+            return httpx.Response(status, json=ALLOW if 200 <= status < 300 else {})
         return super().handler(request)
 
     def keys_for(self, predicate: Callable[[dict[str, Any]], bool]) -> list[str]:
@@ -97,6 +100,14 @@ def core(monkeypatch: pytest.MonkeyPatch) -> RecordingCore:
         functools.partial(EvaluationClient, transport=transport, async_transport=transport),
     )
     return fake
+
+
+@pytest.fixture
+def fast_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No backoff between the client's outage retries."""
+    import openbox_core.client as core_client
+
+    monkeypatch.setattr(core_client, "_RETRY_BACKOFF_SECONDS", 0.0, raising=False)
 
 
 @pytest.fixture
