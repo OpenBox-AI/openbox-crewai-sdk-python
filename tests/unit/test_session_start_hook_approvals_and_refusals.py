@@ -28,6 +28,7 @@ from openbox import (
     GovernanceAPIError,
     GovernanceBlockedError,
     GovernanceHaltError,
+    OpenBoxAuthError,
 )
 
 from .conftest import ALLOW, CREW_NAME, bind, make_agent, make_task
@@ -404,6 +405,24 @@ def test_approval_poll_refusal_is_a_governance_blocked_error(core, make_engine, 
         agent.execute_task(make_task(agent))
     assert ran == []
     _assert_refusal_fields(caught.value, 402)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_operation_401_403_raise_openbox_auth_error_as_on_a_task(
+    core, make_engine, task_body, server, status
+) -> None:
+    """A 401/403 on a hooked operation is the same OpenBoxAuthError a task
+    raises, still a refusal carrying Core's status."""
+    agent = make_agent()
+    task_body(lambda a, t: requests.get(server.url, timeout=5).text)
+    bind(make_engine(governance_policy="fail_open"), agent)
+    core.replies = [ok(), ok(), ok(), httpx.Response(status, json={"error": "bad key"})]
+
+    with pytest.raises(OpenBoxAuthError) as caught:
+        agent.execute_task(make_task(agent))
+    assert server.hits == 0
+    assert isinstance(caught.value, CoreRefusedError)
+    assert caught.value.status_code == status
 
 
 def test_hook_refusal_keeps_cores_refusal_fields(core, make_engine, task_body, server) -> None:

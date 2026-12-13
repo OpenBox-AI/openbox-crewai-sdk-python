@@ -93,8 +93,9 @@ class GovernanceRefusedError(GovernanceBlockedError, _CoreGovernanceRefusedError
 
     A :class:`GovernanceBlockedError` on tasks, approval polls and operations
     alike, and also ``openbox_core``'s ``GovernanceRefusedError``. Carries
-    Core's ``status_code``, ``refusal_reason`` and ``upgrade_url``. A task's
-    ``401``/``403`` keeps the base's auth classes (``OpenBoxAuthError``).
+    Core's ``status_code``, ``refusal_reason`` and ``upgrade_url``. A
+    ``401``/``403`` keeps the base's auth classes (``OpenBoxAuthError``) on
+    tasks and operations alike.
     """
 
     def __init__(
@@ -151,6 +152,12 @@ def raise_for_stop(
     raw = result.raw or {}
     if raw.get("refusal") is True:
         # A refusal the base turned into a BLOCK result (operations do).
+        auth_refusal = _CoreGovernanceRefusedError.from_result(result)
+        if auth_refusal is not None and raw.get("status_code") in (401, 403):
+            # The base's auth refusal, rebuilt as it was raised: also an
+            # OpenBoxAuthError (OpenBoxSigningError with Core's reason code),
+            # the same class a task's 401/403 raises.
+            raise auth_refusal
         raise GovernanceRefusedError(
             result.reason or "OpenBox Core refused the request",
             status_code=raw.get("status_code"),
