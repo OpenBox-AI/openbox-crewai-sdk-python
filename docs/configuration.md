@@ -63,10 +63,16 @@ DID and private key must be configured together.
 
 `governance_policy`:
 
-- `fail_open` — network error, 5xx, or unparseable response → `verdict=ALLOW, fallback_used=true`, execution continues
+- `fail_open` — a timeout, network error or 5xx that still fails after the retries → `verdict=ALLOW, fallback_used=true`, logged at ERROR, execution continues
 - `fail_closed` — the same failures raise `GovernanceAPIError` at task boundaries and stop Layer 3 operations with `GovernanceHaltError`
 
-`401`/`403` responses always fail closed with `OpenBoxAuthError` (or `OpenBoxSigningError` for a rejected signature), whatever `governance_policy` says.
+Outages are retried up to 3 attempts within `governance_timeout`; the first attempt keeps the full timeout. Every attempt carries the same `X-Request-ID`, so Core bills the evaluation once.
+
+Whatever `governance_policy` says:
+
+- a refusal is never retried and always blocks: `401`/`403` raise `OpenBoxAuthError` (or `OpenBoxSigningError` for a rejected signature); `402`, or any response with `refusal: true`, raises `openbox_core.errors.GovernanceRefusedError`
+- a 2xx without a valid verdict, or with a body that cannot be decoded, blocks
+- a failure to sign or obtain credentials blocks
 
 `on_fallback` (when Core itself returns `fallback_used=true`):
 
@@ -78,6 +84,6 @@ DID and private key must be configured together.
 When the verdict is `REQUIRE_APPROVAL`:
 
 - `hitl_enabled=True` → the SDK polls the approval endpoint at `hitl_poll_interval` until Core decides
-- `hitl_enabled=False` or crew in `exclude_crews_hitl` → `on_fallback` decides: `log_warning` continues, `fail_closed` raises `GovernanceBlockedError`
+- `hitl_enabled=False` or crew in `exclude_crews_hitl` → nothing waits for the approval, so the task or operation raises `GovernanceBlockedError`; `on_fallback` does not apply
 
-Polling ends when Core returns `allow`/`block`/`halt`, the approval expires (`GovernanceApprovalExpiredError`), `hitl_max_wait` runs out, or Core stays unreachable for 60 polls in a row (`ApprovalTimeoutError`).
+Polling ends when Core returns exactly `allow`/`block`/`halt` (a missing or unknown decision keeps polling), the approval expires (`GovernanceApprovalExpiredError`), `hitl_max_wait` runs out, or Core stays unreachable for 60 polls in a row (`ApprovalTimeoutError`).

@@ -6,13 +6,13 @@
 | --- | --- |
 | `ALLOW` | continue |
 | `CONSTRAIN` | log the constraint and continue |
-| `REQUIRE_APPROVAL` | poll for approval if `hitl_enabled`, else `on_fallback` |
+| `REQUIRE_APPROVAL` | poll for approval if `hitl_enabled` and the crew is not in `exclude_crews_hitl`, else raise `GovernanceBlockedError` |
 | `BLOCK` | raise `GovernanceBlockedError` |
 | `HALT` | raise `GovernanceHaltError`; subsequent tasks on the same agent short-circuit |
 
 Failed guardrails rank above `REQUIRE_APPROVAL`: an event that both fails guardrails and requires approval raises `GuardrailsValidationError` without asking a human.
 
-Legacy strings are normalized and unknown values fall back to `ALLOW` with a warning. See [api-reference.md — Verdicts](./api-reference.md#verdicts) for the alias mapping.
+Core's `verdict` must be exactly one of the five lowercase values; a Core older than 2026-01-23 may send only a legacy `action`. Anything else (missing, `null`, padded, mixed case, unknown, or a body that is not a JSON object) is a malformed response: the action is blocked under every `governance_policy` and the SDK logs an ERROR. See [api-reference.md — Verdicts](./api-reference.md#verdicts) for the legacy `action` values.
 
 ## Errors
 

@@ -155,9 +155,10 @@ class AgentRoutingClient:
 
     def _unrouted(self, workflow_id: str | None) -> EvaluationResult:
         reason = f"No governed agent session for workflow_id={workflow_id!r}"
-        logger.warning(reason)
         if self._on_api_error == "fail_closed":
+            logger.error("%s — action blocked (fail_closed)", reason)
             raise GovernanceAPIError(reason)
+        logger.error("%s — action allowed without policy evaluation (fail_open)", reason)
         return EvaluationResult.fallback_allow(reason)
 
     def evaluate(self, payload: dict) -> EvaluationResult:

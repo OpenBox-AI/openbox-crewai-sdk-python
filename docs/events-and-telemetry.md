@@ -9,10 +9,10 @@ The SDK emits two kinds of payload to the governance evaluate endpoint: **bounda
 | `WorkflowStarted` | first task per agent per kickoff | session open |
 | `WorkflowCompleted` | kickoff finished | session close (`status=completed`) |
 | `WorkflowFailed` | kickoff raised, or a session left open by a crashed run | session close (`error={type, message}`) |
-| `SignalReceived` | task description before Layer 1 (`user_input`), task output after Layer 2 (`agent_output`) | — |
+| `SignalReceived` | the first task's description, once per session (`signal_name=user_prompt`); `BLOCK`/`HALT` stop the run, `REQUIRE_APPROVAL` waits on the signal's own `activity_id` | — |
 | `ActivityStarted` | before each governed task | Layer 1 |
 | `ActivityCompleted` | after each governed task | Layer 2 |
-| `Handoff` | a delegated task starts on a DID-signed agent | — |
+| `Handoff` | a delegated task starts on a DID-signed agent; `BLOCK`/`HALT` stop the delegated task, `REQUIRE_APPROVAL` blocks (a Handoff has no `activity_id` to poll) | — |
 | Hook payload | HTTP / DB / file / function operations | Layer 3 (`hook_trigger=true`, carries `spans`) |
 
 Common payload fields: `source: "workflow-telemetry"`, `timestamp`, `workflow_id` (agent session), `run_id`, `workflow_type` (`"<role> Agent"`), `task_queue` (crew name), `agent_role`, `multi_agent_session_id`, `metadata.{crew_name, crew_execution_id}`, and `flow_execution_id` inside a wrapped flow. Absent fields are omitted, never sent as `null`.

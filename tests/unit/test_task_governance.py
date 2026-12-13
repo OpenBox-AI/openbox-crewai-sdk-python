@@ -261,13 +261,6 @@ def test_rejected_approval_blocks(core, make_engine, researcher) -> None:
         researcher.execute_task(make_task(researcher))
 
 
-def test_hitl_excluded_crew_follows_on_fallback(core, make_engine, researcher) -> None:
-    bind(make_engine(exclude_crews_hitl={CREW_NAME}), researcher)
-    core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}]
-    assert researcher.execute_task(make_task(researcher)).startswith("done")
-    assert core.approval_requests == []
-
-
 def test_hitl_disabled_with_fail_closed_fallback_blocks(core, make_engine, researcher) -> None:
     bind(make_engine(hitl_enabled=False, on_fallback="fail_closed"), researcher)
     core.queue = [ALLOW, ALLOW, {"verdict": "require_approval"}]

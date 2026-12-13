@@ -25,7 +25,12 @@ payloads and instrumentation. The public CrewAI API (`create_openbox_engine`,
 
 ### Changed
 - **Python 3.11 or newer is required.**
-- **`401`/`403` from Core always fail closed** with `OpenBoxAuthError`, even under `governance_policy="fail_open"`. A revoked key no longer gets a fallback allow.
+- **Core refusals always block and are never retried**, even under `governance_policy="fail_open"`: `401`/`403` raise `OpenBoxAuthError`, `402` (evaluation cap reached) and any `refusal: true` raise `GovernanceRefusedError`. A revoked key no longer gets a fallback allow.
+- **Outages are retried** (timeouts, network errors, 5xx; up to 3 attempts within `governance_timeout`, the first keeping the full timeout, all with one `X-Request-ID` so Core bills the evaluation once). Then `governance_policy` applies, and every fail-open is logged at ERROR.
+- **A 2xx without an exact verdict blocks** under every `governance_policy`, as does one whose body cannot be decoded. It used to read as `ALLOW`.
+- **An approval ends only on an exact `allow`**; a missing or unknown decision keeps polling, and the approval's expiry blocks.
+- **`REQUIRE_APPROVAL` with HITL off blocks.** With `hitl_enabled=False`, or for a crew in `exclude_crews_hitl`, the task or operation raises `GovernanceBlockedError`; `on_fallback="log_warning"` no longer lets it run.
+- **The `Handoff` verdict is enforced.** `BLOCK`/`HALT` stop the delegated task; `REQUIRE_APPROVAL` blocks, since a Handoff has no `activity_id` to poll. A Handoff that cannot be evaluated follows `governance_policy` instead of being ignored.
 - **`governance_policy="fail_closed"` now covers Layer 3.** When Core is unreachable, HTTP/DB/file operations inside a task are stopped with `GovernanceHaltError`. Previously these evaluations failed open regardless of policy.
 - **`BLOCK` raises `GovernanceBlockedError` at every layer** and only `HALT` raises `GovernanceHaltError`. A `HALT` from a Layer 3 operation now also halts the agent for the rest of the kickoff.
 - Layer 3 operations are sent with the credentials of the agent running the task, through `openbox_core`'s instrumentation. When CrewAI swallows a Layer 3 verdict inside a tool, the verdict is re-raised from the task.

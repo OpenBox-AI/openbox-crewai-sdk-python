@@ -319,19 +319,21 @@ class OpenBoxEngine:
             )
         return context.workflow_id, context.run_id, context.activity_id
 
-    def _hitl_unavailable(self, result: EvaluationResult, crew_name: str | None) -> bool:
-        """True when approval must not be polled; applies ``on_fallback`` first."""
+    def _require_hitl(self, result: EvaluationResult, crew_name: str | None) -> None:
+        """Block when HITL is off for this crew.
+
+        Nothing would wait for the approval Core opened, so running the work
+        would skip the human decision it asked for. ``on_fallback`` does not
+        apply: this is a verdict, not a degraded one.
+        """
         if self.config.hitl_enabled and crew_name not in self.config.exclude_crews_hitl:
-            return False
+            return
         reason = result.reason or "approval required"
-        if self.config.on_fallback == "fail_closed":
-            raise GovernanceBlockedError(
-                f"Approval required but HITL is disabled for this crew: {reason}",
-                reason=reason,
-                policy_id=result.policy_id,
-            )
-        logger.warning("Approval required but HITL is disabled; continuing: %s", reason)
-        return True
+        raise GovernanceBlockedError(
+            f"Approval required but HITL is disabled for this crew: {reason}",
+            reason=reason,
+            policy_id=result.policy_id,
+        )
 
     @staticmethod
     def _enforce_approval(approval: ApprovalResult) -> None:
@@ -354,16 +356,14 @@ class OpenBoxEngine:
         self, result: EvaluationResult, context: ActivityContext | None
     ) -> None:
         """Wait for a human decision; return only when approved."""
-        if self._hitl_unavailable(result, context.task_queue if context else None):
-            return
+        self._require_hitl(result, context.task_queue if context else None)
         approval = self._poller(result).wait_for_decision(*self._approval_ids(context))
         self._enforce_approval(approval)
 
     async def aresolve_approval(
         self, result: EvaluationResult, context: ActivityContext | None
     ) -> None:
-        if self._hitl_unavailable(result, context.task_queue if context else None):
-            return
+        self._require_hitl(result, context.task_queue if context else None)
         approval = await self._poller(result).await_decision(*self._approval_ids(context))
         self._enforce_approval(approval)
 

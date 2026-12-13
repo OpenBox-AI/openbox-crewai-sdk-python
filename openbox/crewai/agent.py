@@ -614,17 +614,23 @@ class OpenBoxAgent(Agent):
             multi_agent_session_id=multi_agent_session_id_var.get() or "",
         )
 
+    def _enforce_handoff(self, result: EvaluationResult) -> None:
+        # A Handoff carries no activity_id, which Core's approval poll needs,
+        # so an approval on it cannot be waited for: it blocks.
+        if result.verdict.requires_approval():
+            reason = result.reason or "approval required"
+            result = dataclasses.replace(
+                result,
+                verdict=Verdict.BLOCK,
+                reason=f"Handoff approval cannot be polled without an activity_id: {reason}",
+            )
+        self._stop_if_needed(result, "Handoff")
+
     def _emit_handoff(self, handoff_origin_did: str) -> None:
-        try:
-            self._evaluate(self._handoff_event(handoff_origin_did))
-        except Exception as exc:  # never block work on telemetry
-            logger.warning("Handoff emission failed: %s", exc)
+        self._enforce_handoff(self._evaluate(self._handoff_event(handoff_origin_did)))
 
     async def _aemit_handoff(self, handoff_origin_did: str) -> None:
-        try:
-            await self._aevaluate(self._handoff_event(handoff_origin_did))
-        except Exception as exc:
-            logger.warning("Handoff emission failed: %s", exc)
+        self._enforce_handoff(await self._aevaluate(self._handoff_event(handoff_origin_did)))
 
     # ── Session lifecycle ─────────────────────────────────────────────────
 
