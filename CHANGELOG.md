@@ -25,7 +25,9 @@ payloads and instrumentation. The public CrewAI API (`create_openbox_engine`,
 
 ### Changed
 - **Python 3.11 or newer is required.**
-- **Core refusals always block and are never retried**, even under `governance_policy="fail_open"`: `401`/`403` raise `OpenBoxAuthError`, `402` (evaluation cap reached) and any `refusal: true` raise `GovernanceRefusedError`. A revoked key no longer gets a fallback allow.
+- **Core refusals always block and are never retried**, even under `governance_policy="fail_open"`: `401`/`403` raise `OpenBoxAuthError`, `402` (evaluation cap reached) and any `refusal: true` raise `GovernanceRefusedError`, a `GovernanceBlockedError` carrying Core's `status_code`, `refusal_reason` and `upgrade_url`, on tasks and operations alike. A revoked key no longer gets a fallback allow.
+- **The `WorkflowStarted` verdict is enforced.** `BLOCK`/`HALT` stop the agent before any task runs and close the run with `WorkflowFailed`; `REQUIRE_APPROVAL` waits on the event's own `activity_id` and resumes once approved.
+- **An operation whose approval does not approve is stopped like a `BLOCK`.** Rejected, expired or HITL off, the stop is recorded, so a tool that swallows the error no longer lets the task continue.
 - **Outages are retried** (timeouts, network errors, 5xx; up to 3 attempts within `governance_timeout`, the first keeping the full timeout, all with one `X-Request-ID` so Core bills the evaluation once). Then `governance_policy` applies, and every fail-open is logged at ERROR.
 - **A 2xx without an exact verdict blocks** under every `governance_policy`, as does one whose body cannot be decoded. It used to read as `ALLOW`.
 - **An approval ends only on an exact `allow`**; a missing or unknown decision keeps polling, and the approval's expiry blocks.

@@ -12,6 +12,8 @@ from openbox_core.config import OpenBoxConfig, _validate_url_security
 from openbox_core.context import ContextStore, default_context_store
 from openbox_core.contracts.context import ActivityContext
 from openbox_core.contracts.results import ApprovalResult, EvaluationResult, Verdict
+from openbox_core.errors import GovernanceHaltError as CoreHaltError
+from openbox_core.errors import GovernanceRefusedError as CoreRefusedError
 from openbox_core.gate import GovernanceGate
 from openbox_core.runtime import OpenBoxRuntime
 
@@ -23,6 +25,7 @@ from openbox.errors import (
     GovernanceBlockedError,
     GovernanceHaltError,
     OpenBoxConfigError,
+    OpenBoxError,
     raise_for_stop,
 )
 
@@ -115,15 +118,41 @@ class CrewAIAdapter:
     def __init__(self, engine: OpenBoxEngine) -> None:
         self._engine = engine
 
+    # The base calls these for operations only; tasks resolve approvals directly.
     async def handle_approval(
         self, result: EvaluationResult, context: ActivityContext | None = None
     ) -> None:
-        await self._engine.aresolve_approval(result, context)
+        try:
+            await self._engine.aresolve_approval(result, context)
+        except OpenBoxError as error:
+            self._stop_unapproved(error)
 
     def handle_approval_sync(
         self, result: EvaluationResult, context: ActivityContext | None = None
     ) -> None:
-        self._engine.resolve_approval(result, context)
+        try:
+            self._engine.resolve_approval(result, context)
+        except OpenBoxError as error:
+            self._stop_unapproved(error)
+
+    def _stop_unapproved(self, error: OpenBoxError) -> NoReturn:
+        """Stop an operation whose approval did not approve as a verdict would.
+
+        Rejected, expired, timed out, refused or HITL off: the stop is recorded,
+        so a tool that swallows the error cannot let the task go on.
+        """
+        if isinstance(error, CoreRefusedError):
+            stop = error.to_result()
+        else:
+            halted = isinstance(error, CoreHaltError)
+            stop = EvaluationResult(
+                verdict=Verdict.HALT if halted else Verdict.BLOCK,
+                reason=str(error),
+            )
+        try:
+            self.raise_hook_blocked(stop)
+        except OpenBoxError as blocked:
+            raise blocked from error
 
     def raise_lifecycle_blocked(self, result: EvaluationResult) -> NoReturn:
         raise_for_stop(result, subject="Task")

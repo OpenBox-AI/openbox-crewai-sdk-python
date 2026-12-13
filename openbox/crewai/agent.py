@@ -259,6 +259,18 @@ class OpenBoxAgent(Agent):
             metadata=metadata,
         )
 
+    def _session_context(self) -> ActivityContext:
+        # WorkflowStarted's own activity: an approval on it is polled by this id.
+        activity = self._workflow_activity()
+        return ActivityContext(
+            workflow_id=self._session_id,
+            run_id=self._run_id,
+            workflow_type=self._workflow_type,
+            task_queue=self._crew_name,
+            activity_id=activity["activity_id"],
+            activity_type=activity["activity_type"],
+        )
+
     def _prompt_context(self) -> ActivityContext:
         return ActivityContext(
             workflow_id=self._session_id,
@@ -651,6 +663,36 @@ class OpenBoxAgent(Agent):
             ),
         )
 
+    def _stopped_session_event(self, error: BaseException) -> EventEnvelope | None:
+        if not self._session_id:
+            return None
+        return self._session_close_event(error, "halted" if self._halted else "failed")
+
+    def _close_stopped_session(self, error: BaseException) -> None:
+        """Best-effort WorkflowFailed for a session stopped before any task ran.
+
+        Core may already have closed it (a HALT does) or refuse the event;
+        that must never replace the stop the caller is owed.
+        """
+        try:
+            event = self._stopped_session_event(error)
+            if event is not None:
+                self._evaluate(event)
+        except Exception:
+            logger.warning("Could not close stopped session %s", self._session_id, exc_info=True)
+        finally:
+            self._abandon_session()
+
+    async def _aclose_stopped_session(self, error: BaseException) -> None:
+        try:
+            event = self._stopped_session_event(error)
+            if event is not None:
+                await self._aevaluate(event)
+        except Exception:
+            logger.warning("Could not close stopped session %s", self._session_id, exc_info=True)
+        finally:
+            self._abandon_session()
+
     def _abandon_session(self) -> None:
         if self._engine is not None and self._session_id:
             self._engine.unregister_session(self._session_id)
@@ -661,7 +703,9 @@ class OpenBoxAgent(Agent):
         """Open the governance session on the first task. Thread-safe.
 
         Sends WorkflowStarted, then one SignalReceived carrying the first
-        task's prompt; the signal's verdict is enforced.
+        task's prompt; both verdicts are enforced before any task runs. An
+        approval on WorkflowStarted waits on its own activity_id. A stop at
+        session start closes the run with a best-effort WorkflowFailed.
         """
         if self._session_started:
             return
@@ -669,7 +713,11 @@ class OpenBoxAgent(Agent):
             if self._session_started:
                 return
             try:
-                self._evaluate(self._open_session())
+                result = self._evaluate(self._open_session())
+                self._enforce(result, self._session_context(), "Session")
+            except Exception as exc:
+                self._close_stopped_session(exc)
+                raise
             except BaseException:
                 self._abandon_session()
                 raise
@@ -688,7 +736,11 @@ class OpenBoxAgent(Agent):
             if self._session_started:
                 return
             try:
-                await self._aevaluate(self._open_session())
+                result = await self._aevaluate(self._open_session())
+                await self._aenforce(result, self._session_context(), "Session")
+            except Exception as exc:
+                await self._aclose_stopped_session(exc)
+                raise
             except BaseException:
                 self._abandon_session()
                 raise

@@ -18,7 +18,8 @@ Core's `verdict` must be exactly one of the five lowercase values; a Core older 
 
 | Class | When |
 | --- | --- |
-| `GovernanceBlockedError` | `BLOCK` at a task boundary or Layer 3 operation (HTTP/DB/file/function), or an approval rejected with `block` |
+| `GovernanceBlockedError` | `BLOCK` at session start, a task boundary or Layer 3 operation (HTTP/DB/file/function), or an approval rejected with `block`; on an operation also an approval that expired or found HITL off (the task stops even if a tool swallows the error) |
+| `GovernanceRefusedError` | Core refused the request (`402`, or `refusal: true`); a `GovernanceBlockedError` carrying `status_code`, `refusal_reason`, `upgrade_url` |
 | `GovernanceHaltError` | `HALT` at any layer, or an approval rejected with `halt` |
 | `GovernanceAPIError` | API failure with `governance_policy=fail_closed` |
 | `GuardrailsValidationError` | `guardrails_result.validation_passed=false` with no redacted content |

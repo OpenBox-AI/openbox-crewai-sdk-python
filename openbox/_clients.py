@@ -13,16 +13,36 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from openbox_core.client import EvaluationClient
 from openbox_core.config import OpenBoxConfig
 from openbox_core.contracts.results import ApprovalResult, EvaluationResult, Verdict
-from openbox_core.errors import GovernanceAPIError
+from openbox_core.errors import GovernanceAPIError, OpenBoxAuthError
+from openbox_core.errors import GovernanceRefusedError as CoreRefusedError
+
+from openbox.errors import GovernanceRefusedError
 
 logger = logging.getLogger("openbox")
 
 _DEBUG_LOG_DIR = "openbox_logs"
+
+
+@contextmanager
+def _refusal_as_blocked() -> Iterator[None]:
+    """Re-raise a 402 or `refusal: true` as :class:`openbox.GovernanceRefusedError`,
+    so `except openbox.GovernanceBlockedError` catches it on a task too.
+
+    A 401/403 keeps the base's auth class (also `OpenBoxAuthError`).
+    """
+    try:
+        yield
+    except CoreRefusedError as refusal:
+        if isinstance(refusal, OpenBoxAuthError | GovernanceRefusedError):
+            raise
+        raise GovernanceRefusedError.from_core(refusal) from refusal
 
 
 def _trace_logger(name: str, api_url: str) -> logging.Logger:
@@ -95,26 +115,30 @@ class AgentClient:
         )
 
     def evaluate(self, payload: dict) -> EvaluationResult:
-        result = self._client.evaluate(payload)
+        with _refusal_as_blocked():
+            result = self._client.evaluate(payload)
         self._log(f"evaluate {payload.get('event_type')}", payload, result)
         return self._apply_fallback(result)
 
     async def aevaluate(self, payload: dict) -> EvaluationResult:
-        result = await self._client.aevaluate(payload)
+        with _refusal_as_blocked():
+            result = await self._client.aevaluate(payload)
         self._log(f"evaluate {payload.get('event_type')}", payload, result)
         return self._apply_fallback(result)
 
     def poll_approval(
         self, workflow_id: str, run_id: str, activity_id: str
     ) -> ApprovalResult | None:
-        result = self._client.poll_approval(workflow_id, run_id, activity_id)
+        with _refusal_as_blocked():
+            result = self._client.poll_approval(workflow_id, run_id, activity_id)
         self._log("approval poll", {"workflow_id": workflow_id, "activity_id": activity_id}, result)
         return result
 
     async def apoll_approval(
         self, workflow_id: str, run_id: str, activity_id: str
     ) -> ApprovalResult | None:
-        result = await self._client.apoll_approval(workflow_id, run_id, activity_id)
+        with _refusal_as_blocked():
+            result = await self._client.apoll_approval(workflow_id, run_id, activity_id)
         self._log("approval poll", {"workflow_id": workflow_id, "activity_id": activity_id}, result)
         return result
 

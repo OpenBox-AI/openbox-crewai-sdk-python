@@ -26,6 +26,7 @@ from openbox_core.errors import (
 )
 from openbox_core.errors import GovernanceBlockedError as _CoreGovernanceBlockedError
 from openbox_core.errors import GovernanceHaltError as _CoreGovernanceHaltError
+from openbox_core.errors import GovernanceRefusedError as _CoreGovernanceRefusedError
 
 __all__ = [
     "ApprovalExpiredError",
@@ -36,6 +37,7 @@ __all__ = [
     "GovernanceApprovalExpiredError",
     "GovernanceBlockedError",
     "GovernanceHaltError",
+    "GovernanceRefusedError",
     "GuardrailsValidationError",
     "OpenBoxAuthError",
     "OpenBoxConfigError",
@@ -86,6 +88,45 @@ class GovernanceBlockedError(_CoreGovernanceBlockedError):
         self.hook_type = hook_type
 
 
+class GovernanceRefusedError(GovernanceBlockedError, _CoreGovernanceRefusedError):
+    """Core refused to evaluate the request (``402``, or ``refusal: true``).
+
+    A :class:`GovernanceBlockedError` on tasks, approval polls and operations
+    alike, and also ``openbox_core``'s ``GovernanceRefusedError``. Carries
+    Core's ``status_code``, ``refusal_reason`` and ``upgrade_url``. A task's
+    ``401``/``403`` keeps the base's auth classes (``OpenBoxAuthError``).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        refusal_reason: str | None = None,
+        upgrade_url: str | None = None,
+    ) -> None:
+        # The core initializer sets the refusal fields, verdict and reason;
+        # GovernanceBlockedError's would hand it a verdict as the message.
+        _CoreGovernanceRefusedError.__init__(
+            self,
+            message,
+            status_code=status_code,
+            refusal_reason=refusal_reason,
+            upgrade_url=upgrade_url,
+        )
+        self.policy_id = None
+        self.hook_type = None
+
+    @classmethod
+    def from_core(cls, refusal: _CoreGovernanceRefusedError) -> GovernanceRefusedError:
+        return cls(
+            refusal.reason,
+            status_code=refusal.status_code,
+            refusal_reason=refusal.refusal_reason,
+            upgrade_url=refusal.upgrade_url,
+        )
+
+
 # Errors CrewAI must neither retry nor swallow.
 GOVERNANCE_ERRORS: tuple[type[BaseException], ...] = (
     _CoreGovernanceHaltError,
@@ -107,6 +148,15 @@ def raise_for_stop(
     hook_type: str | None = None,
 ) -> NoReturn:
     """Raise the native error for a BLOCK/HALT result."""
+    raw = result.raw or {}
+    if raw.get("refusal") is True:
+        # A refusal the base turned into a BLOCK result (operations do).
+        raise GovernanceRefusedError(
+            result.reason or "OpenBox Core refused the request",
+            status_code=raw.get("status_code"),
+            refusal_reason=raw.get("refusal_reason"),
+            upgrade_url=raw.get("upgrade_url"),
+        )
     halted = result.verdict is Verdict.HALT
     message = f"{subject} {'halted' if halted else 'blocked'} by governance"
     if result.reason:

@@ -140,7 +140,8 @@ When Core returns `fallback_used=true` and `on_fallback="fail_closed"`, the SDK 
 | `OpenBoxInsecureURLError` | non-localhost `OPENBOX_URL` is HTTP |
 | `ContractError` | a governance event failed `openbox_core` validation before sending |
 | `GovernanceAPIError` | API failure at a task boundary with `governance_policy="fail_closed"` |
-| `GovernanceBlockedError` | `BLOCK` at a task boundary or Layer 3 operation, or a rejected approval; carries `verdict`, `reason`, `policy_id` |
+| `GovernanceBlockedError` | `BLOCK` at session start, a task boundary or Layer 3 operation, or an approval that did not approve (on an operation: rejected, expired or HITL off); carries `verdict`, `reason`, `policy_id` |
+| `GovernanceRefusedError` | Core refused the request (`402`, or `refusal: true`); a `GovernanceBlockedError` carrying `status_code`, `refusal_reason`, `upgrade_url` |
 | `GovernanceHaltError` | `HALT` at any layer, or an unreachable Core at Layer 3 under `fail_closed`; carries `verdict`, `reason`, `policy_id` |
 | `GuardrailsValidationError` | guardrails failed without returning redacted content; carries `reasons` |
 | `ApprovalExpiredError` (`GovernanceApprovalExpiredError`) | approval window expired |

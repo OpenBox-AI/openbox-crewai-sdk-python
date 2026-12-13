@@ -70,7 +70,7 @@ Outages are retried up to 3 attempts within `governance_timeout`; the first atte
 
 Whatever `governance_policy` says:
 
-- a refusal is never retried and always blocks: `401`/`403` raise `OpenBoxAuthError` (or `OpenBoxSigningError` for a rejected signature); `402`, or any response with `refusal: true`, raises `openbox_core.errors.GovernanceRefusedError`
+- a refusal is never retried and always blocks: `401`/`403` raise `OpenBoxAuthError` (or `OpenBoxSigningError` for a rejected signature); `402`, or any response with `refusal: true`, raises `GovernanceRefusedError`, a `GovernanceBlockedError` carrying Core's `status_code`, `refusal_reason` and `upgrade_url`
 - a 2xx without a valid verdict, or with a body that cannot be decoded, blocks
 - a failure to sign or obtain credentials blocks
 
