@@ -14,7 +14,7 @@
 | `hitl_enabled` | `True` | poll for approval on `REQUIRE_APPROVAL` |
 | `hitl_poll_interval` | `5.0` | poll interval (s) |
 | `hitl_max_wait` | `None` | give up waiting after this many seconds (`ApprovalTimeoutError`); `None` waits until Core decides or the approval expires |
-| `exclude_crews_hitl` | `None` | crew names to skip HITL polling for |
+| `exclude_crews_hitl` | `None` | crew names whose `REQUIRE_APPROVAL` blocks instead of waiting (no HITL polling) |
 | `instrument_http` | `True` | enable HTTP instrumentation |
 | `instrument_databases` | `True` | enable DB instrumentation |
 | `db_libraries` | `None` (all) | restrict DB instrumentation, e.g. `{"sqlalchemy", "psycopg2"}` |

@@ -6,7 +6,7 @@ The SDK emits two kinds of payload to the governance evaluate endpoint: **bounda
 
 | Event | When | Layer |
 | --- | --- | --- |
-| `WorkflowStarted` | first task per agent per kickoff; `BLOCK`/`HALT` stop the agent before any task runs (the run is closed with `WorkflowFailed`), `REQUIRE_APPROVAL` waits on the event's own `activity_id` | session open |
+| `WorkflowStarted` | first task per agent per kickoff; `BLOCK`/`HALT` stop the agent before any task runs (a `BLOCK` closes the run with `WorkflowFailed`; Core has already terminated a halted one), `REQUIRE_APPROVAL` waits on the event's own `activity_id` | session open |
 | `WorkflowCompleted` | kickoff finished | session close (`status=completed`) |
 | `WorkflowFailed` | kickoff raised, or a session left open by a crashed run | session close (`error={type, message}`) |
 | `SignalReceived` | the first task's description, once per session (`signal_name=user_prompt`); `BLOCK`/`HALT` stop the run, `REQUIRE_APPROVAL` waits on the signal's own `activity_id` | — |

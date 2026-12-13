@@ -15,6 +15,7 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from openbox_core.client import EvaluationClient
@@ -28,6 +29,32 @@ from openbox.errors import GovernanceRefusedError
 logger = logging.getLogger("openbox")
 
 _DEBUG_LOG_DIR = "openbox_logs"
+
+# Set while sending an event no action waits on (closing a run that already stopped).
+_TELEMETRY_ONLY: ContextVar[bool] = ContextVar("openbox_crewai_telemetry_only", default=False)
+
+
+@contextmanager
+def telemetry_only() -> Iterator[None]:
+    """Mark the evaluations inside as telemetry. If Core cannot take them, no
+    action ran ungoverned, so the base client's "action allowed / blocked"
+    ERROR is logged as a WARNING that says what actually happened."""
+    token = _TELEMETRY_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _TELEMETRY_ONLY.reset(token)
+
+
+class _TelemetryOnlyFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if _TELEMETRY_ONLY.get() and record.levelno >= logging.ERROR:
+            record.msg = f"OpenBox telemetry not delivered (no action depended on it): {record.msg}"
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+        return True
+
+
+logging.getLogger("openbox_core.client").addFilter(_TelemetryOnlyFilter())
 
 
 @contextmanager

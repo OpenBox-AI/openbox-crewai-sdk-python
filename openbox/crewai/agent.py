@@ -24,6 +24,7 @@ from opentelemetry import context as otel_context
 from opentelemetry import trace
 from pydantic import PrivateAttr
 
+from openbox._clients import telemetry_only
 from openbox._context import (
     flow_execution_id_var,
     handoff_origin_did_var,
@@ -664,20 +665,25 @@ class OpenBoxAgent(Agent):
         )
 
     def _stopped_session_event(self, error: BaseException) -> EventEnvelope | None:
-        if not self._session_id:
+        if not self._session_id or self._halted:
+            # A HALT has already terminated the run on Core, as close_session
+            # assumes too.
             return None
-        return self._session_close_event(error, "halted" if self._halted else "failed")
+        return self._session_close_event(error, "failed")
 
     def _close_stopped_session(self, error: BaseException) -> None:
-        """Best-effort WorkflowFailed for a session stopped before any task ran.
+        """Best-effort WorkflowFailed for a session Core opened and then stopped
+        before any task ran.
 
-        Core may already have closed it (a HALT does) or refuse the event;
-        that must never replace the stop the caller is owed.
+        Core may refuse or fail the event; that must never replace the stop the
+        caller is owed, and nothing ran, so it is logged as undelivered
+        telemetry rather than as an ungoverned action.
         """
         try:
             event = self._stopped_session_event(error)
             if event is not None:
-                self._evaluate(event)
+                with telemetry_only():
+                    self._evaluate(event)
         except Exception:
             logger.warning("Could not close stopped session %s", self._session_id, exc_info=True)
         finally:
@@ -687,7 +693,8 @@ class OpenBoxAgent(Agent):
         try:
             event = self._stopped_session_event(error)
             if event is not None:
-                await self._aevaluate(event)
+                with telemetry_only():
+                    await self._aevaluate(event)
         except Exception:
             logger.warning("Could not close stopped session %s", self._session_id, exc_info=True)
         finally:
@@ -714,6 +721,13 @@ class OpenBoxAgent(Agent):
                 return
             try:
                 result = self._evaluate(self._open_session())
+            except BaseException:
+                # No verdict (a refusal, an outage under fail_closed, no
+                # credentials): Core opened no run, and a close would spend a
+                # second retry budget against the same Core.
+                self._abandon_session()
+                raise
+            try:
                 self._enforce(result, self._session_context(), "Session")
             except Exception as exc:
                 self._close_stopped_session(exc)
@@ -737,9 +751,15 @@ class OpenBoxAgent(Agent):
                 return
             try:
                 result = await self._aevaluate(self._open_session())
+            except BaseException:
+                self._abandon_session()  # no verdict: see ensure_session
+                raise
+            try:
                 await self._aenforce(result, self._session_context(), "Session")
-            except Exception as exc:
-                await self._aclose_stopped_session(exc)
+            except (Exception, asyncio.CancelledError) as exc:
+                # A cancelled approval wait leaves the run Core opened as open
+                # as a stop does. Shielded, so the close is not cancelled too.
+                await asyncio.shield(self._aclose_stopped_session(exc))
                 raise
             except BaseException:
                 self._abandon_session()

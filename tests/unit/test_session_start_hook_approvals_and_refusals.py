@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 import httpx
@@ -22,7 +24,11 @@ from crewai import Crew, Process
 from openbox_core.errors import ApprovalExpiredError
 from openbox_core.errors import GovernanceRefusedError as CoreRefusedError
 
-from openbox import GovernanceBlockedError, GovernanceHaltError
+from openbox import (
+    GovernanceAPIError,
+    GovernanceBlockedError,
+    GovernanceHaltError,
+)
 
 from .conftest import ALLOW, CREW_NAME, bind, make_agent, make_task
 
@@ -40,21 +46,30 @@ def ran(task_body) -> list[str]:
     return calls
 
 
+def _evaluates(core) -> list[str]:
+    return [r.url.path for r in core.requests if r.url.path.endswith("/governance/evaluate")]
+
+
 def _agent(make_engine, **options: Any):
     agent = make_agent()
     bind(make_engine(**options), agent)
     return agent
 
 
-def _assert_stopped_before_any_task(core, agent, ran, error_type: str) -> None:
+def _assert_stopped_before_any_task(
+    core, agent, ran, error_type: str, *, closed: bool = True
+) -> None:
     assert ran == []
     assert core.events("SignalReceived") == []
     assert core.events("ActivityStarted") == []
-    (closed,) = core.events("WorkflowFailed")
-    assert closed["error"]["type"] == error_type
-    assert closed["error"]["message"]
-    assert closed["activity_id"] == f"{closed['run_id']}-wf"
     assert agent._session_id is None and not agent._session_started
+    if not closed:
+        assert core.events("WorkflowFailed") == []
+        return
+    (close,) = core.events("WorkflowFailed")
+    assert close["error"]["type"] == error_type
+    assert close["error"]["message"]
+    assert close["activity_id"] == f"{close['run_id']}-wf"
 
 
 # ── WorkflowStarted ──────────────────────────────────────────────────────
@@ -79,8 +94,11 @@ def test_session_start_stop_verdict_stops_before_any_task(
 
     with pytest.raises(error, match=verdict["reason"]):
         agent.execute_task(make_task(agent))
-    _assert_stopped_before_any_task(core, agent, ran, error.__name__)
-    assert agent._halted is (error is GovernanceHaltError)
+    # A HALT has already terminated the run on Core: no close is sent, as
+    # close_session skips it after a HALT. A BLOCK leaves it open: it is closed.
+    halted = error is GovernanceHaltError
+    _assert_stopped_before_any_task(core, agent, ran, error.__name__, closed=not halted)
+    assert agent._halted is halted
 
 
 async def test_async_session_start_block_stops_before_any_task(core, make_engine, ran) -> None:
@@ -122,14 +140,104 @@ def test_failed_close_never_hides_the_session_start_stop(core, make_engine, ran)
     assert agent._session_id is None
 
 
-def test_session_start_refusal_closes_the_run(core, make_engine, ran) -> None:
+def test_session_start_refusal_sends_no_close(core, make_engine, ran) -> None:
+    """Core refuses before it starts the governance workflow (the billing
+    pre-flight returns 402 first), so no run was opened and a close would
+    only be refused again."""
     agent = _agent(make_engine, governance_policy="fail_open")
     core.replies = [httpx.Response(402, json={"refusal_reason": "EVALUATION_CAP_REACHED"})]
 
     with pytest.raises(CoreRefusedError):
         agent.execute_task(make_task(agent))
+    _assert_stopped_before_any_task(core, agent, ran, "", closed=False)
+    assert len(_evaluates(core)) == 1
+
+
+def test_fail_closed_outage_at_session_start_spends_one_retry_budget(
+    core, make_engine, ran, fast_retries
+) -> None:
+    """Core never answered, so there is no run to close, and a close would
+    spend a second full retry budget against the same Core before the caller
+    sees the stop."""
+    agent = _agent(make_engine, governance_policy="fail_closed")
+    core.replies = [httpx.Response(503)] * 6
+
+    with pytest.raises(GovernanceAPIError):
+        agent.execute_task(make_task(agent))
+    attempts = len(_evaluates(core))
+    _assert_stopped_before_any_task(core, agent, ran, "", closed=False)
+    assert attempts == 3, f"{attempts} evaluate attempts for one stop"
+
+
+def test_failed_close_of_a_stopped_session_is_not_logged_as_fail_open(
+    core, make_engine, ran, fast_retries, caplog
+) -> None:
+    """The close is telemetry: no action depends on it. When Core cannot take
+    it, that is a WARNING, never the "action allowed without policy
+    evaluation" alarm."""
+    agent = _agent(make_engine, governance_policy="fail_open")
+    core.replies = [ok({"verdict": "block", "reason": "agent paused"})] + [httpx.Response(500)] * 3
+
+    with caplog.at_level(logging.WARNING), pytest.raises(GovernanceBlockedError):
+        agent.execute_task(make_task(agent))
     assert ran == []
-    assert len(core.events("WorkflowFailed")) == 1
+    alarms = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert alarms == [], [r.getMessage() for r in alarms]
+    assert any(
+        r.levelno == logging.WARNING and "telemetry not delivered" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_halt_at_session_start_is_not_closed_or_logged_as_fail_open(
+    core, make_engine, ran, fast_retries, caplog
+) -> None:
+    agent = _agent(make_engine, governance_policy="fail_open")
+    core.replies = [ok({"verdict": "halt", "reason": "agent retired"})] + [httpx.Response(500)] * 3
+
+    with caplog.at_level(logging.ERROR), pytest.raises(GovernanceHaltError):
+        agent.execute_task(make_task(agent))
+    assert len(_evaluates(core)) == 1
+    assert not [r for r in caplog.records if "without policy evaluation" in r.getMessage()]
+
+
+async def test_cancelled_session_start_approval_wait_closes_the_run(
+    core, make_engine, ran
+) -> None:
+    agent = _agent(make_engine)
+    core.queue = [APPROVAL] + [{"action": "require_approval"}] * 500
+    task = asyncio.ensure_future(agent.aexecute_task(make_task(agent)))
+    while not core.approval_requests:
+        await asyncio.sleep(0.01)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ran == [] and agent._session_id is None
+    (close,) = core.events("WorkflowFailed")
+    assert close["error"]["type"] == "CancelledError"
+    assert close["activity_id"] == f"{close['run_id']}-wf"
+
+
+@pytest.mark.parametrize("where", ["session-start", "task", "operation"])
+def test_allow_arriving_with_expired_is_approved(
+    core, make_engine, task_body, server, where
+) -> None:
+    """A human allow that arrives with the expiry flag was decided before the
+    approval expired, so it stands (PROD-1246)."""
+    calls: list[str] = []
+    task_body(lambda a, t: calls.append(requests.get(server.url, timeout=5).text) or "done")
+    agent = _agent(make_engine)
+    approved = {"action": "allow", "expired": True}
+    approval_at = {"session-start": 0, "task": 2, "operation": 3}[where]
+    queue: list[Any] = [ALLOW] * 6
+    queue[approval_at] = APPROVAL
+    queue.insert(approval_at + 1, approved)
+    core.queue = queue
+
+    agent.execute_task(make_task(agent))
+    assert len(calls) == 1 and server.hits == 1
+    assert len(core.approval_requests) == 1
 
 
 def test_session_start_approval_resumes_once(core, make_engine, ran) -> None:
