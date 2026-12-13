@@ -65,10 +65,29 @@ class RecordingCore(FakeCore):
         super().__init__(*responses)
         self.requests: list[httpx.Request] = []
         self.status_overrides: list[int] = []
+        # Raw replies, used before anything else: an httpx.Response, or an
+        # exception the transport raises (a network error).
+        self.replies: list[httpx.Response | Exception] = []
+        self.approval_replies: list[httpx.Response] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if self.status_overrides and request.url.path.endswith("/governance/evaluate"):
+        path = request.url.path
+        raw = (
+            self.replies
+            if path.endswith("/governance/evaluate")
+            else self.approval_replies
+            if path.endswith("/governance/approval")
+            else []
+        )
+        if raw:
+            sink = self.payloads if raw is self.replies else self.approval_requests
+            sink.append(json.loads(request.content))
+            reply = raw.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        if self.status_overrides and path.endswith("/governance/evaluate"):
             self.payloads.append(json.loads(request.content))
             status = self.status_overrides.pop(0)
             return httpx.Response(status, json=ALLOW if 200 <= status < 300 else {})
