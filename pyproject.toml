@@ -23,6 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "crewai>=1.14.1",
+    "pillow>=13.0.0",
     # Governance contracts, identity/signing, client and instrumentation.
     "openbox-sdk-python[http]>=1.5.0",
 ]
@@ -48,6 +49,16 @@ dev = [
     "openbox-sdk-python[db]>=1.5.0",
     "psycopg2-binary>=2.9.10",
     "python-dotenv>=1.1.1",
+]
+
+[tool.uv]
+# Lock-only overrides for CVEs in packages crewai 1.14.x pins (json-repair~=0.25,
+# mcp~=1.26, uv~=0.9). They change this repo's dev/test lock only; the published
+# wheel's dependency metadata is unaffected. Drop once crewai>=1.15 is adopted.
+override-dependencies = [
+    "json-repair>=0.60.1",
+    "mcp>=1.30.0,<2",
+    "uv>=0.13.4",
 ]
 
 [build-system]

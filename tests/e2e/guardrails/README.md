@@ -17,7 +17,7 @@ These tests are intended for integration validation, not normal package consumer
 
 ## Prerequisites
 
-- Python `>=3.10,<3.14`
+- Python `>=3.11,<3.14`
 - SDK installed: `pip install -e .` from repo root
 - Access to a live OpenBox Core API
 - OpenAI API key
