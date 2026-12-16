@@ -3,20 +3,44 @@
 from __future__ import annotations
 
 import enum
-import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from openbox.core.aip_signing import AgentIdentity
+from openbox.utils import parse_iso8601_utc
 
-logger = logging.getLogger("openbox")
+from .errors import GovernanceAPIError
 
-_LEGACY_VERDICT_MAP: dict[str, str] = {
-    "continue": "allow",
-    "stop": "halt",
-    "require-approval": "require_approval",
-    "request_approval": "require_approval",
-}
+
+def _decision(data: dict[str, Any], *, poll: bool = False) -> Verdict:
+    field, other = ("action", "verdict") if poll else ("verdict", "action")
+    try:
+        verdict = Verdict(data.get(field))
+        if data.get(other, verdict.value) != verdict.value:
+            raise ValueError
+        if verdict in (Verdict.BLOCK, Verdict.HALT):
+            return verdict
+        if (
+            verdict is Verdict.CONSTRAIN
+            or data.get("constraints") not in (None, [])
+            or "patch" in data
+        ):
+            raise ValueError
+        if data.get("expired", False) is not False or data.get("fallback_used", False) is not False:
+            raise ValueError
+        for name in ("guardrails_result", "guardrails"):
+            guard = data.get(name)
+            if guard is not None and guard.get("validation_passed") is not True:
+                raise ValueError
+        if poll or verdict is Verdict.REQUIRE_APPROVAL:
+            expiry = parse_iso8601_utc(data["approval_expiration_time"])
+            if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+                raise ValueError
+        return verdict
+    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        raise GovernanceAPIError("Unverified governance decision") from exc
+
 
 _VERDICT_PRIORITY: dict[str, int] = {
     "allow": 1,
@@ -48,14 +72,7 @@ class Verdict(enum.Enum):
 
     @classmethod
     def from_string(cls, value: str) -> Verdict:
-        """Parse with backward compat for legacy values. Falls back to ALLOW."""
-        normalized = value.strip().lower().replace("-", "_")
-        normalized = _LEGACY_VERDICT_MAP.get(normalized, normalized)
-        try:
-            return cls(normalized)
-        except ValueError:
-            logger.warning("Unknown verdict value %r, falling back to ALLOW", value)
-            return cls.ALLOW
+        return cls(value)
 
     @classmethod
     def highest_priority(cls, *verdicts: Verdict) -> Verdict:
@@ -97,10 +114,7 @@ class GovernanceResponse:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GovernanceResponse:
-        # Handles both v1.0 "action" field and v1.1+ "verdict" field
-        verdict_str = data.get("verdict") or data.get("action", "allow")
-        verdict = Verdict.from_string(str(verdict_str))
-
+        verdict = _decision(data)
         guardrails_data = data.get("guardrails_result")
         guardrails_result = GuardrailsResult.from_dict(guardrails_data) if guardrails_data else None
 
@@ -125,10 +139,8 @@ class ApprovalResponse:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ApprovalResponse:
-        # Core uses "action" not "verdict"; "require_approval" = still pending
-        verdict_str = data.get("action") or data.get("verdict", "allow")
         return cls(
-            verdict=Verdict.from_string(str(verdict_str)),
+            verdict=_decision(data, poll=True),
             reason=data.get("reason"),
             approval_id=data.get("id"),
             approval_expiration_time=data.get("approval_expiration_time"),

@@ -58,7 +58,7 @@ def create_openbox_engine(
     api_url: str | None = None,
     config: GovernanceConfig | None = None,
     governance_timeout: float = 30.0,
-    governance_policy: str = "fail_open",
+    governance_policy: str = "fail_closed",
     on_fallback: str = "log_warning",
     send_task_start_event: bool = True,
     send_task_completed_event: bool = True,

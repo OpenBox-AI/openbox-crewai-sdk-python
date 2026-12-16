@@ -6,8 +6,10 @@ import asyncio
 import hashlib
 import json
 import logging
+import random
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -38,6 +40,8 @@ class GovernanceClient:
 
     def __init__(self, api_url: str, config: GovernanceConfig) -> None:
         self._api_url = validate_url(api_url)
+        if config.on_api_error != "fail_closed":
+            raise GovernanceAPIError("Protected calls require fail_closed")
         self._config = config
         self._http = httpx.Client(timeout=config.api_timeout)
         self._async_http = httpx.AsyncClient(timeout=config.api_timeout)
@@ -171,52 +175,57 @@ class GovernanceClient:
         api_key: str,
         identity: AgentIdentity | None = None,
         *,
+        idempotency_key: str | None = None,
         workload_private_key: str | None = None,
     ) -> GovernanceResponse:
-        """Evaluate using v3 workload authentication or the legacy v1 route.
-
-        On network error: fail_open returns ALLOW, fail_closed raises.
-        On fallback_used + on_fallback=fail_closed: overrides to BLOCK.
-        """
-        body = json.dumps(payload)
-        url, headers = self._prepare_request(
-            api_key,
-            "POST",
-            EVALUATE_PATH,
-            body,
-            identity,
-            workload_private_key,
+        key = idempotency_key if idempotency_key is not None else str(uuid.uuid4())
+        if (
+            not key
+            or len(key) > 200
+            or not key.isascii()
+            or not key.isprintable()
+            or " " in key
+            or "," in key
+            or "idempotency_key_sha256" in payload
+        ):
+            raise GovernanceAPIError("Invalid operation key")
+        deadline = time.monotonic() + min(30, self._config.api_timeout)
+        body = json.dumps(
+            {**payload, "idempotency_key_sha256": hashlib.sha256(key.encode()).hexdigest()},
+            allow_nan=False,
         )
-
-        try:
-            with suppress_governance_http():
-                response = self._http.post(url, content=body, headers=headers)
-            self._raise_auth_error(response, headers)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Governance API returned %s for %s",
-                exc.response.status_code,
-                url,
+        for attempt in range(3):
+            url, headers = self._prepare_request(
+                api_key, "POST", EVALUATE_PATH, body, identity, workload_private_key
             )
-            return self._handle_api_error(exc)
-        except httpx.HTTPError as exc:
-            logger.warning("Governance API unreachable at %s: %s", url, exc)
-            return self._handle_api_error(exc)
-
-        data = response.json()
-        trace = self._get_trace(api_key)
-        if trace:
-            trace.log(httpx.URL(url).path, payload, data)
-        gov_response = GovernanceResponse.from_dict(data)
-
-        if gov_response.fallback_used and self._config.on_fallback == "fail_closed":
-            logger.warning(
-                "Core returned fallback_used=true; on_fallback=fail_closed overrides to BLOCK"
-            )
-            gov_response.verdict = Verdict.BLOCK
-
-        return gov_response
+            headers["Idempotency-Key"] = key
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                with suppress_governance_http():
+                    response = self._http.post(url, content=body, headers=headers, timeout=left)
+                self._raise_auth_error(response, headers)
+                if time.monotonic() >= deadline:
+                    break
+                if response.status_code == 200:
+                    data = response.json()
+                    result = GovernanceResponse.from_dict(data)
+                    trace = self._get_trace(api_key)
+                    if trace:
+                        trace.log(httpx.URL(url).path, payload, data)
+                    return result
+                if response.status_code in (429, 503) and attempt < 2:
+                    retry = response.headers.get("Retry-After", "")
+                    if retry.isdecimal() and response.json().get("retryable") is True:
+                        delay = int(retry) + random.uniform(0, 0.05)
+                        if time.monotonic() + delay < deadline:
+                            time.sleep(delay)
+                            continue
+                raise GovernanceAPIError(f"Governance refused (HTTP {response.status_code})")
+            except (httpx.HTTPError, TypeError, ValueError, AttributeError) as exc:
+                raise GovernanceAPIError("Unverified evaluation") from exc
+        raise GovernanceAPIError("Governance deadline exceeded")
 
     def poll_approval(
         self,
@@ -253,6 +262,8 @@ class GovernanceClient:
             logger.warning("Approval poll failed at %s: %s", url, exc)
             raise GovernanceAPIError(f"Approval poll failed: {exc}") from exc
 
+        if response.status_code != 200:
+            raise GovernanceAPIError("Approval response was not successful")
         data = response.json()
         trace = self._get_trace(api_key)
         if trace:
@@ -320,48 +331,59 @@ class GovernanceClient:
         api_key: str,
         identity: AgentIdentity | None = None,
         *,
+        idempotency_key: str | None = None,
         workload_private_key: str | None = None,
     ) -> GovernanceResponse:
-        """Async evaluation using the active authentication route and native AsyncClient."""
-        body = json.dumps(payload)
-        url, headers = await self._aprepare_request(
-            api_key,
-            "POST",
-            EVALUATE_PATH,
-            body,
-            identity,
-            workload_private_key,
+        key = idempotency_key if idempotency_key is not None else str(uuid.uuid4())
+        if (
+            not key
+            or len(key) > 200
+            or not key.isascii()
+            or not key.isprintable()
+            or " " in key
+            or "," in key
+            or "idempotency_key_sha256" in payload
+        ):
+            raise GovernanceAPIError("Invalid operation key")
+        deadline = time.monotonic() + min(30, self._config.api_timeout)
+        body = json.dumps(
+            {**payload, "idempotency_key_sha256": hashlib.sha256(key.encode()).hexdigest()},
+            allow_nan=False,
         )
-
-        try:
-            with suppress_governance_http():
-                response = await self._async_http.post(url, content=body, headers=headers)
-            self._raise_auth_error(response, headers)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Governance API returned %s for %s",
-                exc.response.status_code,
-                url,
+        for attempt in range(3):
+            url, headers = await self._aprepare_request(
+                api_key, "POST", EVALUATE_PATH, body, identity, workload_private_key
             )
-            return self._handle_api_error(exc)
-        except httpx.HTTPError as exc:
-            logger.warning("Governance API unreachable at %s: %s", url, exc)
-            return self._handle_api_error(exc)
-
-        data = response.json()
-        trace = self._get_trace(api_key)
-        if trace:
-            trace.log(httpx.URL(url).path, payload, data)
-        gov_response = GovernanceResponse.from_dict(data)
-
-        if gov_response.fallback_used and self._config.on_fallback == "fail_closed":
-            logger.warning(
-                "Core returned fallback_used=true; on_fallback=fail_closed overrides to BLOCK"
-            )
-            gov_response.verdict = Verdict.BLOCK
-
-        return gov_response
+            headers["Idempotency-Key"] = key
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                with suppress_governance_http():
+                    response = await self._async_http.post(
+                        url, content=body, headers=headers, timeout=left
+                    )
+                self._raise_auth_error(response, headers)
+                if time.monotonic() >= deadline:
+                    break
+                if response.status_code == 200:
+                    data = response.json()
+                    result = GovernanceResponse.from_dict(data)
+                    trace = self._get_trace(api_key)
+                    if trace:
+                        trace.log(httpx.URL(url).path, payload, data)
+                    return result
+                if response.status_code in (429, 503) and attempt < 2:
+                    retry = response.headers.get("Retry-After", "")
+                    if retry.isdecimal() and response.json().get("retryable") is True:
+                        delay = int(retry) + random.uniform(0, 0.05)
+                        if time.monotonic() + delay < deadline:
+                            await asyncio.sleep(delay)
+                            continue
+                raise GovernanceAPIError(f"Governance refused (HTTP {response.status_code})")
+            except (httpx.HTTPError, TypeError, ValueError, AttributeError) as exc:
+                raise GovernanceAPIError("Unverified evaluation") from exc
+        raise GovernanceAPIError("Governance deadline exceeded")
 
     async def apoll_approval(
         self,
@@ -398,6 +420,8 @@ class GovernanceClient:
             logger.warning("Approval poll failed at %s: %s", url, exc)
             raise GovernanceAPIError(f"Approval poll failed: {exc}") from exc
 
+        if response.status_code != 200:
+            raise GovernanceAPIError("Approval response was not successful")
         data = response.json()
         trace = self._get_trace(api_key)
         if trace:
@@ -479,13 +503,6 @@ class GovernanceClient:
 
     async def __aexit__(self, *args: object) -> None:
         await self.aclose()
-
-    def _handle_api_error(self, exc: Exception) -> GovernanceResponse:
-        if self._config.on_api_error == "fail_closed":
-            raise GovernanceAPIError(
-                f"Governance API error and fail_closed policy is active: {exc}"
-            ) from exc
-        return GovernanceResponse(verdict=Verdict.ALLOW, fallback_used=True)
 
     @staticmethod
     def build_auth_headers(api_key: str) -> dict[str, str]:
