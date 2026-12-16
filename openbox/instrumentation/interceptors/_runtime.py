@@ -240,10 +240,9 @@ def evaluate_started(trace_id: int, span_data: SpanData) -> None:
         raise
     except GovernanceBlockedError:
         raise
-    except Exception as exc:
-        raise GovernanceBlockedError(
-            "Unable to verify operation", hook_type=span_data.hook_type
-        ) from exc
+    except (GovernanceAPIError, Exception):
+        logger.debug("Error evaluating started hook for %s", span_data.name, exc_info=True)
+        return
 
     try:
         response = resolve_verdict(

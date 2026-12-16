@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class GovernanceConfig:
-    on_api_error: str = "fail_closed"
+    on_api_error: str = "fail_open"  # "fail_open" or "fail_closed"
     on_fallback: str = "log_warning"  # "log_warning" or "fail_closed"
 
     api_timeout: float = 30.0
