@@ -22,7 +22,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "crewai>=1.14.1",
+    # 1.15.21 is the first CrewAI that allows the OpenTelemetry (1.45) openbox-sdk-python needs.
+    "crewai>=1.15.21",
     "pillow>=13.0.0",
     # Governance contracts, identity/signing, client and instrumentation.
     "openbox-sdk-python[http]>=1.5.0",

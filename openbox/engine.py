@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from openbox_core.approvals import ApprovalPoller
 from openbox_core.config import OpenBoxConfig, _validate_url_security
@@ -31,6 +31,7 @@ from openbox.errors import (
 
 if TYPE_CHECKING:
     from crewai import Crew
+    from openbox_core.client import EvaluationClient
 
     from openbox.crewai.crew import GovernedCrew
 
@@ -334,8 +335,10 @@ class OpenBoxEngine:
     # ── Approvals ─────────────────────────────────────────────────────────
 
     def _poller(self, result: EvaluationResult) -> ApprovalPoller:
+        guard = _ApprovalGuard(self._router, result.approval_id or result.governance_event_id)
         return ApprovalPoller(
-            _ApprovalGuard(self._router, result.approval_id or result.governance_event_id),
+            # Duck-typed: the poller only calls poll_approval/apoll_approval, which the guard wraps.
+            cast("EvaluationClient", guard),
             poll_interval_seconds=self.config.hitl_poll_interval,
             max_wait_seconds=self.config.hitl_max_wait,
         )

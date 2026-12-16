@@ -6,7 +6,7 @@ GovernanceHaltError, hands a stringified error to the parent's LLM, and lets
 the crew/flow continue past a HALT verdict. These subclasses narrow the catch
 so HALT propagates while every other failure mode keeps upstream behaviour.
 
-Verified against crewai==1.14.x. When bumping crewai, re-verify:
+Verified against crewai==1.15.x. When bumping crewai, re-verify:
   - base_agent_tools.py still has `except Exception as e:` around execute_task
   - i18n keys 'agent_tool_unexisting_coworker', 'agent_tool_execution_error',
     'manager_request' still exist
@@ -56,7 +56,7 @@ class _OpenBoxAgentToolMixin:
             description=task,
             agent=selected,
             expected_output=selected.i18n.slice("manager_request"),
-            i18n=selected.i18n,
+            i18n=selected.i18n,  # pyright: ignore[reportCallIssue]
         )
         try:
             return selected.execute_task(delegated, context)
@@ -107,23 +107,27 @@ def make_openbox_delegation_tools(
     resolved = i18n if i18n is not None else get_i18n()
     coworkers = ", ".join(a.role for a in agents)
     agent_list = list(agents)
-    tools: list[BaseTool] = [
+    tools = [
         OpenBoxDelegateWorkTool(
             agents=agent_list,
-            i18n=resolved,
+            # A declared pydantic field (BaseAgentTool.i18n); CrewAI's own
+            # AgentTools passes it the same way.
+            i18n=resolved,  # pyright: ignore[reportCallIssue]
             description=cast(str, resolved.tools("delegate_work")).format(
                 coworkers=coworkers
             ),
         ),
         OpenBoxAskQuestionTool(
             agents=agent_list,
-            i18n=resolved,
+            i18n=resolved,  # pyright: ignore[reportCallIssue]
             description=cast(str, resolved.tools("ask_question")).format(
                 coworkers=coworkers
             ),
         ),
     ]
-    return tools
+    # Both are BaseAgentTool subclasses; pyright does not see that through
+    # CrewAI's pydantic models.
+    return cast("list[BaseTool]", tools)
 
 
 def openbox_manager_get_delegation_tools(
